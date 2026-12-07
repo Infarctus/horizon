@@ -1,6 +1,6 @@
 # Horizon Fork CI (`fork-ci`)
 
-This orphan branch is the default branch of `Infarctus/horizon` solely to host fork-only GitHub Actions workflows without adding fork-specific commits to `main` or to upstream PR branches targeting `horizon-rust/horizon:main`.
+This orphan branch is the default branch of `Infarctus/horizon` solely to host fork-only GitHub Actions workflows without adding fork-specific commits to `main` or to upstream MR branches targeting `gitlab.com/horizon-rust/horizon:main`.
 
 ## Parallel Job & Caching Architecture
 
@@ -19,7 +19,7 @@ Every dispatch runs a lightweight `scope` job (~15s), then fans out across `ubun
 
 ### Upstream Base Fallback & Deterministic Pinning
 
-`scope` tries to fetch `horizon-rust/horizon` (`base`, default `main`) first and automatically falls back to fork `origin/<base>` with a prominent warning banner in the Job Summary if upstream cannot be fetched (`allow_fork_base_fallback=true` by default). Pass `-f allow_fork_base_fallback=false` (`--strict-upstream`) to fail closed instead. Downstream jobs pin `refs/remotes/upstream/<base>` directly to `scope`'s `merge_base` SHA so there are no duplicate network fetches or mid-run base drift.
+`scope` tries to fetch `gitlab.com/horizon-rust/horizon` (`base`, default `main`) first and automatically falls back to fork `origin/<base>` with a prominent warning banner in the Job Summary if upstream cannot be fetched (`allow_fork_base_fallback=true` by default). Pass `-f allow_fork_base_fallback=false` (`--strict-upstream`) to fail closed instead. Downstream jobs pin `refs/remotes/upstream/<base>` directly to `scope`'s `merge_base` SHA so there are no duplicate network fetches or mid-run base drift.
 
 ### Caching (2 `Swatinem/rust-cache` Keys, No `sccache` GHA Quota Thrashing)
 
@@ -41,7 +41,7 @@ gh workflow run fork-pr-checks.yml --repo Infarctus/horizon -f ref=<branch> -f m
 # Standard PR self-check (fast-checks gate -> pr-ready; run once at the end for "## Self-check")
 gh workflow run fork-pr-checks.yml --repo Infarctus/horizon -f ref=<branch>
 
-# Fail closed if upstream horizon-rust/horizon cannot be fetched
+# Fail closed if upstream gitlab.com/horizon-rust/horizon cannot be fetched
 gh workflow run fork-pr-checks.yml --repo Infarctus/horizon -f ref=<branch> -f mode=verify -f allow_fork_base_fallback=false
 
 # Quick targeted test (fast-checks + single filtered test)
