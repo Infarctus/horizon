@@ -13,7 +13,7 @@ on:
         default: main
         type: string
       mode:
-        description: "Check suite: pr-ready (Self-check block), verify (parallel clippy+tests), quick (targeted), full (all)"
+        description: "Check suite: pr-ready (Self-check block), verify (parallel clippy+tests), quick (targeted), full (all jobs, nothing skipped)"
         required: false
         default: pr-ready
         type: choice
@@ -28,7 +28,7 @@ on:
         default: ""
         type: string
       test_filter:
-        description: Optional cargo test filter (used in quick/verify or as an extra job in full mode)
+        description: Optional cargo test filter (used in quick/verify, or to narrow tests in full mode)
         required: false
         default: ""
         type: string
@@ -38,27 +38,27 @@ on:
         default: false
         type: boolean
       run_mod_api:
-        description: Force parallel tools/check_mod_api_unchanged.py --allow-added (auto-runs in verify/full when mod API is touched)
+        description: Force parallel tools/check_mod_api_unchanged.py --allow-added (auto-runs in verify when mod API is touched; always runs in full)
         required: false
         default: false
         type: boolean
       build_fast:
-        description: Also run parallel cargo build --locked --profile fast -p horizon-game
+        description: Also run parallel cargo build --locked --profile fast -p horizon-game (always runs in full)
         required: false
         default: false
         type: boolean
       fail_fast:
-        description: Gate pr-ready on fast-checks passing first (skip 30m Rust run on fast lint/fmt/Python failures)
+        description: Gate pr-ready on fast-checks passing first in pr-ready mode (ignored in full mode)
         required: false
         default: true
         type: boolean
       skip_fast_checks:
-        description: Skip the fast-checks job in any mode (verify, quick, pr-ready, full)
+        description: Skip the fast-checks job in verify, quick, or pr-ready mode (ignored in full mode)
         required: false
         default: false
         type: boolean
       force_pr_ready:
-        description: Force PR Ready (Self-check) to run immediately in pr-ready/full mode, bypassing fast-checks
+        description: Force PR Ready (Self-check) to run immediately in pr-ready mode, bypassing fast-checks (ignored in full mode)
         required: false
         default: false
         type: boolean
@@ -275,8 +275,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.scope.result == 'success' &&
-      !inputs.skip_fast_checks &&
-      !(inputs.force_pr_ready && (inputs.mode == 'pr-ready' || inputs.mode == 'full'))
+      (inputs.mode == 'full' || (!inputs.skip_fast_checks && !(inputs.force_pr_ready && inputs.mode == 'pr-ready')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -540,8 +539,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.scope.result == 'success' &&
-      (inputs.mode == 'pr-ready' || inputs.mode == 'full') &&
-      (inputs.skip_fast_checks || inputs.force_pr_ready || !inputs.fail_fast || needs.fast-checks.result == 'success')
+      (inputs.mode == 'full' || (inputs.mode == 'pr-ready' && (inputs.skip_fast_checks || inputs.force_pr_ready || !inputs.fail_fast || needs.fast-checks.result == 'success')))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -752,9 +750,12 @@ jobs:
           retention-days: 7
 
   clippy:
-    name: "Clippy (verify)"
+    name: "Clippy (${{ inputs.mode }})"
     needs: scope
-    if: inputs.mode == 'verify' && needs.scope.outputs.rust == 'true'
+    if: >-
+      !cancelled() &&
+      needs.scope.result == 'success' &&
+      (inputs.mode == 'full' || (inputs.mode == 'verify' && needs.scope.outputs.rust == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -876,9 +877,11 @@ jobs:
     name: "Rust tests (${{ inputs.mode }})"
     needs: scope
     if: >-
+      !cancelled() &&
+      needs.scope.result == 'success' &&
+      (inputs.mode == 'full' ||
       (inputs.mode == 'verify' && (needs.scope.outputs.rust == 'true' || needs.scope.outputs.theme == 'true' || needs.scope.outputs.dispatch_tests == 'true' || needs.scope.outputs.mod_registry == 'true')) ||
-      (inputs.mode == 'quick' && (inputs.crates != '' || inputs.test_filter != '' || needs.scope.outputs.rust == 'true')) ||
-      (inputs.mode == 'full' && (inputs.crates != '' || inputs.test_filter != ''))
+      (inputs.mode == 'quick' && (inputs.crates != '' || inputs.test_filter != '' || needs.scope.outputs.rust == 'true')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -974,7 +977,7 @@ jobs:
         with:
           shared-key: fork-pr-checks-tests-v3
           cache-on-failure: true
-          save-if: ${{ inputs.mode == 'verify' && inputs.crates == '' && inputs.test_filter == '' && needs.scope.outputs.touched_crates == '__WORKSPACE__' }}
+          save-if: ${{ inputs.crates == '' && inputs.test_filter == '' && ((inputs.mode == 'verify' && needs.scope.outputs.touched_crates == '__WORKSPACE__') || (inputs.mode == 'full' && needs.scope.outputs.rust != 'true')) }}
 
       - name: Run check and tests
         id: run_tests
@@ -993,7 +996,11 @@ jobs:
           selected_crates=()
           need_holder_actor=false
           need_mod_package_index=false
-          selection="${INPUT_CRATES:-$TOUCHED_CRATES}"
+          if [ "$INPUT_MODE" = "full" ] && [ -z "$INPUT_CRATES" ]; then
+            selection="__WORKSPACE__"
+          else
+            selection="${INPUT_CRATES:-$TOUCHED_CRATES}"
+          fi
           rc=0
           run_root_tests=true
           if [ "$selection" = "__NONE__" ]; then
@@ -1040,7 +1047,7 @@ jobs:
               test_cmd+=(-- --ignored)
             fi
 
-            if [ "$INPUT_MODE" = "verify" ] && [ "${crate_args[0]}" = "--workspace" ] && [ -z "$INPUT_TEST_FILTER" ] && [ "$INPUT_RUN_IGNORED" != "true" ] && [ -f tools/ci/run_test_binaries.py ]; then
+            if { [ "$INPUT_MODE" = "verify" ] || [ "$INPUT_MODE" = "full" ]; } && [ "${crate_args[0]}" = "--workspace" ] && [ -z "$INPUT_TEST_FILTER" ] && [ "$INPUT_RUN_IGNORED" != "true" ] && [ -f tools/ci/run_test_binaries.py ]; then
               echo "Building workspace test binaries (--no-run)..."
               "${test_cmd[@]}" --no-run
               echo "Running workspace test binaries in parallel (--jobs 2)..."
@@ -1050,7 +1057,7 @@ jobs:
               "${test_cmd[@]}" || rc=1
             fi
 
-            if [ "$INPUT_MODE" = "verify" ] && [ -z "$INPUT_TEST_FILTER" ]; then
+            if { [ "$INPUT_MODE" = "verify" ] || [ "$INPUT_MODE" = "full" ]; } && [ -z "$INPUT_TEST_FILTER" ]; then
               if [ "${crate_args[0]}" = "--workspace" ]; then
                 doc_cmd=(cargo test --locked --workspace --doc)
                 echo "Running ${doc_cmd[*]}"
@@ -1083,12 +1090,12 @@ jobs:
             fi
           fi
 
-          if [ "$INPUT_MODE" = "verify" ] && [ -z "$INPUT_TEST_FILTER" ]; then
-            if [ "$SCOPE_THEME" = "true" ]; then
+          if { [ "$INPUT_MODE" = "verify" ] || [ "$INPUT_MODE" = "full" ]; } && [ -z "$INPUT_TEST_FILTER" ]; then
+            if [ "$INPUT_MODE" = "full" ] || [ "$SCOPE_THEME" = "true" ]; then
               echo "Running tokens_css_is_up_to_date..."
               cargo test --locked -p horizon-theme --lib tokens_css_is_up_to_date || rc=1
             fi
-            if [ "$SCOPE_DISPATCH_TESTS" = "true" ] && [ -f crates/horizon-mod-api-gen/dispatch-tests/Cargo.toml ]; then
+            if { [ "$INPUT_MODE" = "full" ] || [ "$SCOPE_DISPATCH_TESTS" = "true" ]; } && [ -f crates/horizon-mod-api-gen/dispatch-tests/Cargo.toml ]; then
               echo "Running dispatch-tests clippy and tests..."
               if [ -f tools/ci/check_warnings.py ]; then
                 python3 tools/ci/check_warnings.py cargo clippy --keep-going --manifest-path crates/horizon-mod-api-gen/dispatch-tests/Cargo.toml --all-targets --locked || rc=1
@@ -1097,7 +1104,7 @@ jobs:
               fi
               cargo test --manifest-path crates/horizon-mod-api-gen/dispatch-tests/Cargo.toml --locked -- --test-threads=4 || rc=1
             fi
-            if [ "$SCOPE_MOD_REGISTRY" = "true" ] && [ -f crates/horizon-mod-registry/Cargo.toml ]; then
+            if { [ "$INPUT_MODE" = "full" ] || [ "$SCOPE_MOD_REGISTRY" = "true" ]; } && [ -f crates/horizon-mod-registry/Cargo.toml ]; then
               echo "Running horizon-mod-registry clippy and tests..."
               if [ -f tools/ci/check_warnings.py ]; then
                 python3 tools/ci/check_warnings.py cargo clippy --keep-going --manifest-path crates/horizon-mod-registry/Cargo.toml --all-targets --locked || rc=1
@@ -1127,7 +1134,7 @@ jobs:
           fi
 
       - name: Save sccache archive
-        if: (success() || failure()) && inputs.mode == 'verify' && inputs.crates == '' && inputs.test_filter == '' && needs.scope.outputs.touched_crates == '__WORKSPACE__' && steps.restore_sccache.outcome == 'success' && steps.restore_sccache.outputs.cache-hit != 'true' && steps.run_tests.outcome != 'skipped' && steps.sccache_stats.outputs.has_cache == 'true'
+        if: (success() || failure()) && inputs.crates == '' && inputs.test_filter == '' && ((inputs.mode == 'verify' && needs.scope.outputs.touched_crates == '__WORKSPACE__') || (inputs.mode == 'full' && needs.scope.outputs.rust != 'true')) && steps.restore_sccache.outcome == 'success' && steps.restore_sccache.outputs.cache-hit != 'true' && steps.run_tests.outcome != 'skipped' && steps.sccache_stats.outputs.has_cache == 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1135,9 +1142,12 @@ jobs:
           key: fork-sccache-v1-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}
 
   launcher:
-    name: "Launcher (verify)"
+    name: "Launcher (${{ inputs.mode }})"
     needs: scope
-    if: inputs.mode == 'verify' && needs.scope.outputs.launcher == 'true'
+    if: >-
+      !cancelled() &&
+      needs.scope.result == 'success' &&
+      (inputs.mode == 'full' || (inputs.mode == 'verify' && needs.scope.outputs.launcher == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1275,8 +1285,9 @@ jobs:
     name: "Mod API check"
     needs: scope
     if: >-
-      inputs.run_mod_api ||
-      ((inputs.mode == 'full' || inputs.mode == 'verify') && needs.scope.outputs.mod_api == 'true')
+      !cancelled() &&
+      needs.scope.result == 'success' &&
+      (inputs.mode == 'full' || inputs.run_mod_api || (inputs.mode == 'verify' && needs.scope.outputs.mod_api == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1407,7 +1418,10 @@ jobs:
   build-fast:
     name: "Build horizon-game (--profile fast)"
     needs: scope
-    if: inputs.build_fast
+    if: >-
+      !cancelled() &&
+      needs.scope.result == 'success' &&
+      (inputs.mode == 'full' || inputs.build_fast)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
