@@ -26,11 +26,11 @@ Every dispatch runs a lightweight `scope` job (~15s) that diffs against upstream
    - `fork-pr-checks-clippy-v3` (~1.0 GiB) — `clippy`
    - `fork-pr-checks-launcher-v3` (~0.4 GiB) — `launcher` and `pr-ready` (when launcher touched)
    - `fork-pr-checks-fast-v3` (~1.1 GiB) — `build-fast`
-2. **2 rolling local-disk `sccache v0.20.1` archives (caches Horizon's ~75 workspace crates across commits & branches)**:
-   - `fork-sccache-v2-dev-<rustc>-<lockfile>-<run_id>-<job>` (`SCCACHE_CACHE_SIZE=3G`, ~1.5–2.5 GiB compressed): restored by `pr-ready`, `tests`, `clippy`, `launcher`, and `mod-api`; refreshed automatically by `pr-ready` (in `pr-ready` mode) or `tests` (in `verify`/`full`) whenever `cache_misses >= 10` or no prior cache existed (skipped when already warm).
-   - `fork-sccache-v2-fast-<rustc>-<lockfile>-<run_id>-build-fast` (`SCCACHE_CACHE_SIZE=2G`, ~0.6–1.5 GiB compressed): dedicated bucket for `build-fast` so `--profile fast` objects never evict `dev` objects.
-3. **Automatic 10 GiB cache budget pruning in `scope`**:
-   - Keeps only the newest 1 entry per logical bucket (skipping entries <10m old to protect concurrent branch runs) and retires legacy `fork-sccache-v1-*` once `v2` is populated. Steady-state usage stays around ~5.6–7.5 GiB (safely below GitHub's 10 GiB LRU eviction cliff).
+2. **2 rolling local-disk `sccache v0.20.1` archives (caches Horizon's ~75 workspace crates across commits & branches; sccache stores zstd-6 compressed objects on disk)**:
+   - `fork-sccache-v2-dev-<rustc>-<lockfile>-<run_id>-<run_attempt>-<job>` (`SCCACHE_CACHE_SIZE=2560M`, up to ~2.5 GiB): restored by `pr-ready`, `tests`, `clippy`, `launcher`, and `mod-api`; refreshed automatically by `pr-ready` (in `pr-ready` mode, or in `full` when `--crates`/`--filter` narrows `tests`) or `tests` (in `verify`/`full` without `--crates`/`--filter`) whenever `cache_misses >= 10` or no prior cache existed (skipped when already warm).
+   - `fork-sccache-v2-fast-<rustc>-<lockfile>-<run_id>-<run_attempt>-build-fast` (`SCCACHE_CACHE_SIZE=1536M`, up to ~1.5 GiB): dedicated bucket for `build-fast` so `--profile fast` objects never evict `dev` objects.
+3. **Automatic 10 GiB cache budget pruning (pre-run in `scope` and post-run in `prune-caches`)**:
+   - Keeps only the newest 1 entry per logical bucket (skipping entries <10m old to protect concurrent branch runs) and retires legacy `fork-sccache-v1-*` once `v2` is populated. Steady-state usage stays at most ~7.5 GiB (safely below GitHub's 10 GiB LRU eviction cliff, with post-run cleanup eliminating idle-time overshoot).
 4. **Uniform `RUSTFLAGS`**: `-C linker-features=-lld -C link-arg=-fuse-ld=mold` across all Rust jobs keeps cache fingerprints identical and keeps Python tests green.
 
 ## Usage

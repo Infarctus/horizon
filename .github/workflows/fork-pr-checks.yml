@@ -84,7 +84,7 @@ env:
   CARGO_INCREMENTAL: "0"
   SCCACHE_VERSION: "v0.20.1"
   SCCACHE_SHA256: "c9f6c5a3ae84d9da0956b28c357a365827bda33f3383647fc0b67484c74a5ea9"
-  SCCACHE_CACHE_SIZE: "3G"
+  SCCACHE_CACHE_SIZE: "2560M"
   SCCACHE_CACHE_ZSTD_LEVEL: "6"
   SCCACHE_IDLE_TIMEOUT: "0"
   SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS: "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"
@@ -323,13 +323,19 @@ jobs:
                       by_bucket[b].append(c)
                       break
 
+          def parse_ts(item):
+              raw_ts = item.get("created_at")
+              if not raw_ts:
+                  return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+              return datetime.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+
           to_delete = []
           for b, items in by_bucket.items():
               if len(items) <= 1:
                   continue
-              items.sort(key=lambda c: c.get("created_at", ""), reverse=True)
+              items.sort(key=parse_ts, reverse=True)
               for old in items[1:]:
-                  created = datetime.datetime.fromisoformat(old["created_at"].replace("Z", "+00:00"))
+                  created = parse_ts(old)
                   if (now - created).total_seconds() >= 600:
                       to_delete.append((b, old))
 
@@ -735,7 +741,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-
@@ -812,7 +818,6 @@ jobs:
           RESTORED_KEY: ${{ steps.restore_sccache.outputs.cache-matched-key }}
         run: |
           if ! command -v sccache >/dev/null 2>&1; then
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             echo "should_save=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -823,14 +828,12 @@ jobs:
           misses="${misses:-0}"
           echo "misses=$misses" >> "$GITHUB_OUTPUT"
           if [ -n "${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ] && find "$SCCACHE_DIR" -mindepth 1 -maxdepth 2 -print -quit | grep -q .; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
             if [ -z "${RESTORED_KEY:-}" ] || [ "$misses" -ge 10 ]; then
               echo "should_save=true" >> "$GITHUB_OUTPUT"
             else
               echo "should_save=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             echo "should_save=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -840,7 +843,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-pr-ready
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}-pr-ready
 
       - name: Upload pr_ready summary artifact
         if: always()
@@ -935,7 +938,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-
@@ -961,20 +964,13 @@ jobs:
           exit "$rc"
 
       - name: Print sccache stats and stop server
-        id: sccache_stats
         if: always()
         run: |
           if ! command -v sccache >/dev/null 2>&1; then
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           sccache --show-stats || true
           sccache --stop-server >/dev/null 2>&1 || true
-          if [ -n "${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ] && find "$SCCACHE_DIR" -mindepth 1 -maxdepth 2 -print -quit | grep -q .; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
-          fi
 
   tests:
     name: "Rust tests (${{ inputs.mode }})"
@@ -983,8 +979,8 @@ jobs:
       !cancelled() &&
       needs.scope.result == 'success' &&
       (inputs.mode == 'full' ||
-      (inputs.mode == 'verify' && (needs.scope.outputs.rust == 'true' || needs.scope.outputs.theme == 'true' || needs.scope.outputs.dispatch_tests == 'true' || needs.scope.outputs.mod_registry == 'true')) ||
-      (inputs.mode == 'quick' && (inputs.crates != '' || inputs.test_filter != '' || needs.scope.outputs.rust == 'true')))
+      (inputs.mode == 'verify' && (needs.scope.outputs.touched_crates != '__NONE__' || needs.scope.outputs.theme == 'true' || needs.scope.outputs.dispatch_tests == 'true' || needs.scope.outputs.mod_registry == 'true')) ||
+      (inputs.mode == 'quick' && (inputs.crates != '' || inputs.test_filter != '' || needs.scope.outputs.touched_crates != '__NONE__')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1071,7 +1067,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-
@@ -1228,7 +1224,6 @@ jobs:
           RESTORED_KEY: ${{ steps.restore_sccache.outputs.cache-matched-key }}
         run: |
           if ! command -v sccache >/dev/null 2>&1; then
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             echo "should_save=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -1239,14 +1234,12 @@ jobs:
           misses="${misses:-0}"
           echo "misses=$misses" >> "$GITHUB_OUTPUT"
           if [ -n "${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ] && find "$SCCACHE_DIR" -mindepth 1 -maxdepth 2 -print -quit | grep -q .; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
             if [ -z "${RESTORED_KEY:-}" ] || [ "$misses" -ge 10 ]; then
               echo "should_save=true" >> "$GITHUB_OUTPUT"
             else
               echo "should_save=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             echo "should_save=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -1256,7 +1249,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-tests
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}-tests
 
   launcher:
     name: "Launcher (${{ inputs.mode }})"
@@ -1357,7 +1350,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-
@@ -1384,20 +1377,13 @@ jobs:
           cargo test --locked --lib --bins --tests
 
       - name: Print sccache stats and stop server
-        id: sccache_stats
         if: always()
         run: |
           if ! command -v sccache >/dev/null 2>&1; then
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           sccache --show-stats || true
           sccache --stop-server >/dev/null 2>&1 || true
-          if [ -n "${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ] && find "$SCCACHE_DIR" -mindepth 1 -maxdepth 2 -print -quit | grep -q .; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
-          fi
 
   mod-api:
     name: "Mod API check"
@@ -1484,7 +1470,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}
+          key: fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-
             fork-sccache-v2-dev-${{ steps.rust_setup.outputs.rustc_hash }}-
@@ -1519,20 +1505,13 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Print sccache stats and stop server
-        id: sccache_stats
         if: always()
         run: |
           if ! command -v sccache >/dev/null 2>&1; then
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           sccache --show-stats || true
           sccache --stop-server >/dev/null 2>&1 || true
-          if [ -n "${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ] && find "$SCCACHE_DIR" -mindepth 1 -maxdepth 2 -print -quit | grep -q .; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
-          fi
 
   build-fast:
     name: "Build horizon-game (--profile fast)"
@@ -1544,7 +1523,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SCCACHE_CACHE_SIZE: "2G"
+      SCCACHE_CACHE_SIZE: "1536M"
     steps:
       - name: Ensure sufficient disk space and swap on ubuntu-latest
         run: |
@@ -1621,7 +1600,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-fast-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}
+          key: fork-sccache-v2-fast-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             fork-sccache-v2-fast-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-
             fork-sccache-v2-fast-${{ steps.rust_setup.outputs.rustc_hash }}-
@@ -1646,7 +1625,6 @@ jobs:
           RESTORED_KEY: ${{ steps.restore_sccache.outputs.cache-matched-key }}
         run: |
           if ! command -v sccache >/dev/null 2>&1; then
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             echo "should_save=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -1657,14 +1635,12 @@ jobs:
           misses="${misses:-0}"
           echo "misses=$misses" >> "$GITHUB_OUTPUT"
           if [ -n "${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ] && find "$SCCACHE_DIR" -mindepth 1 -maxdepth 2 -print -quit | grep -q .; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
             if [ -z "${RESTORED_KEY:-}" ] || [ "$misses" -ge 10 ]; then
               echo "should_save=true" >> "$GITHUB_OUTPUT"
             else
               echo "should_save=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
             echo "should_save=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -1674,4 +1650,104 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache
-          key: fork-sccache-v2-fast-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-build-fast
+          key: fork-sccache-v2-fast-${{ steps.rust_setup.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'launcher/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}-build-fast
+
+  prune-caches:
+    name: "Prune superseded caches"
+    needs: [scope, pr-ready, clippy, tests, launcher, mod-api, build-fast]
+    if: always() && needs.scope.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prune superseded GitHub Actions caches (10 GiB budget)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - "$REPO" <<'PY'
+          import datetime
+          import json
+          import subprocess
+          import sys
+
+          repo = sys.argv[1]
+          raw = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/actions/caches?per_page=100"],
+              text=True,
+          )
+          dec = json.JSONDecoder()
+          caches = []
+          idx = 0
+          n = len(raw)
+          while idx < n:
+              while idx < n and raw[idx].isspace():
+                  idx += 1
+              if idx >= n:
+                  break
+              page, idx = dec.raw_decode(raw, idx)
+              caches.extend(page.get("actions_caches", []))
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          buckets = (
+              "v0-rust-fork-pr-checks-tests-v3-",
+              "v0-rust-fork-pr-checks-clippy-v3-",
+              "v0-rust-fork-pr-checks-fast-v3-",
+              "v0-rust-fork-pr-checks-launcher-v3-",
+              "fork-sccache-v2-dev-",
+              "fork-sccache-v2-fast-",
+          )
+          by_bucket = {b: [] for b in buckets}
+          legacy_v1 = []
+          total_bytes = 0
+          for c in caches:
+              key = c.get("key", "")
+              total_bytes += int(c.get("size_in_bytes", 0))
+              if key.startswith("fork-sccache-v1-"):
+                  legacy_v1.append(c)
+                  continue
+              for b in buckets:
+                  if key.startswith(b):
+                      by_bucket[b].append(c)
+                      break
+
+          def parse_ts(item):
+              raw_ts = item.get("created_at")
+              if not raw_ts:
+                  return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+              return datetime.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+
+          to_delete = []
+          for b, items in by_bucket.items():
+              if len(items) <= 1:
+                  continue
+              items.sort(key=parse_ts, reverse=True)
+              for old in items[1:]:
+                  created = parse_ts(old)
+                  if (now - created).total_seconds() >= 600:
+                      to_delete.append((b, old))
+
+          if by_bucket["fork-sccache-v2-dev-"]:
+              for old in legacy_v1:
+                  to_delete.append(("fork-sccache-v1-", old))
+
+          reclaimed = 0
+          deleted = 0
+          for bucket, item in to_delete:
+              cid = item["id"]
+              res = subprocess.run(
+                  ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  deleted += 1
+                  reclaimed += int(item.get("size_in_bytes", 0))
+                  print(f"Pruned superseded cache [{bucket}] id={cid} ({item.get('size_in_bytes', 0) / 1048576:.1f} MiB): {item.get('key')}")
+              else:
+                  print(f"Note: failed to delete cache id={cid}: {res.stderr.strip()}")
+
+          after_gib = (total_bytes - reclaimed) / 1073741824
+          print(f"Actions cache budget: {len(caches) - deleted} entries, {after_gib:.2f} / 10.00 GiB (pruned {deleted}, reclaimed {reclaimed / 1048576:.1f} MiB)")
+          PY
