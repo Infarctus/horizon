@@ -75,7 +75,6 @@ struct Rope {
 }
 
 /// One leashed entity's rope ends, resolved: the one lead, or the four of a quad lead.
-#[derive(Debug, PartialEq)]
 enum RopeEnds {
     /// Start, end, and whether the lead hangs slack (curved) or is straight.
     Single(glam::DVec3, glam::DVec3, bool),
@@ -131,13 +130,16 @@ impl HolderIndex {
 
     fn want(&mut self, id: u32) {
         if let Some(map) = &mut self.spilled {
-            if !map.contains_key(&id) {
-                map.entry(id).or_insert(None);
+            if let std::collections::hash_map::Entry::Vacant(e) = map.entry(id) {
+                e.insert(None);
                 self.missing += 1;
             }
             return;
         }
-        if self.small[..self.len].iter().any(|&(wanted, _)| wanted == id) {
+        if self.small[..self.len]
+            .iter()
+            .any(|&(wanted, _)| wanted == id)
+        {
             return;
         }
         if self.len < HOLDER_SMALL {
@@ -212,10 +214,8 @@ fn leash_ends(
         )
     };
     let body_of = |previous: f32, current: f32| {
-        f64::from(
-            previous + horizon_client::mobs::living::wrap(current - previous) * alpha as f32,
-        )
-        .to_radians()
+        f64::from(previous + horizon_client::mobs::living::wrap(current - previous) * alpha as f32)
+            .to_radians()
     };
     let mut knots: Vec<[i32; 3]> = Vec::new();
     let mut knot_set: FxHashSet<[i32; 3]> = FxHashSet::default();
@@ -306,8 +306,7 @@ fn leash_ends(
                         pairs.iter_mut().zip(offsets.into_iter().zip(holder_points))
                     {
                         let start = here + rot_y(glam::DVec3::from_array(mine), -body);
-                        let end =
-                            holder_pos + rot_y(glam::DVec3::from_array(theirs), -roper_body);
+                        let end = holder_pos + rot_y(glam::DVec3::from_array(theirs), -roper_body);
                         *pair = (start, end);
                     }
                     ends.push(RopeEnds::Quad(pairs));
@@ -405,8 +404,7 @@ fn write_mob_leash_tag(
 }
 
 impl Game<'_> {
-    /// The fences the live leads of the level in place hang on, mobs first,
-    /// each once.
+    /// The fences the live leads of the level in place hang on, as a set.
     fn lead_fences(&self) -> FxHashSet<[i32; 3]> {
         let mut fences = FxHashSet::default();
         let mobs = self
@@ -1687,12 +1685,18 @@ mod holder_index_tests {
     /// changing an answer, misses included.
     #[test]
     fn more_holders_than_the_stack_array_spill_to_a_map() {
-        let items: Vec<u32> = (0..50).collect();
-        let wanted: Vec<u32> = (0..40).chain([99]).collect();
-        let found = look_up(&items, &wanted);
-        for (i, &id) in wanted[..40].iter().enumerate() {
-            assert_eq!(found[i], Some(id as usize), "id {id}");
+        let count = super::HOLDER_SMALL + 32;
+        let items: Vec<u32> = (0..count as u32 + 10).collect();
+        let wanted: Vec<u32> = (0..count as u32).chain([999]).collect();
+        let mut index = HolderIndex::from_ids(wanted.iter().copied());
+        assert!(
+            index.spilled.is_some(),
+            "more wanted ids than the stack array holds"
+        );
+        index.resolve(&items, |&id| id);
+        for &id in &wanted[..count] {
+            assert_eq!(index.get(id), Some(id as usize), "id {id}");
         }
-        assert_eq!(found[40], None, "an absent holder stays absent");
+        assert_eq!(index.get(999), None, "an absent holder stays absent");
     }
 }
