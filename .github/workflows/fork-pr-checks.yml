@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       base:
-        description: Upstream branch on gitlab.com/horizon-rust/horizon to diff against
+        description: Upstream branch on github.com/rdbtCVS/horizon to diff against
         required: false
         default: main
         type: string
@@ -63,7 +63,7 @@ on:
         default: false
         type: boolean
       allow_fork_base_fallback:
-        description: Fall back to fork origin/<base> if upstream gitlab.com/horizon-rust/horizon cannot be fetched
+        description: Fall back to fork origin/<base> if upstream github.com/rdbtCVS/horizon cannot be fetched
         required: false
         default: true
         type: boolean
@@ -164,15 +164,15 @@ jobs:
         run: |
           set -euo pipefail
           git remote remove upstream 2>/dev/null || true
-          git remote add upstream https://gitlab.com/horizon-rust/horizon.git
+          git remote add upstream https://github.com/rdbtCVS/horizon.git
           base_fallback=false
           if ! git fetch --no-tags --filter=blob:none upstream "refs/heads/${INPUT_BASE}:refs/remotes/upstream/${INPUT_BASE}"; then
             if [ "$ALLOW_FORK_BASE_FALLBACK" = "true" ]; then
               base_fallback=true
-              echo "::warning::Failed to fetch upstream gitlab.com/horizon-rust/horizon (${INPUT_BASE}); falling back to fork origin/${INPUT_BASE} (allow_fork_base_fallback=true)."
+              echo "::warning::Failed to fetch upstream github.com/rdbtCVS/horizon (${INPUT_BASE}); falling back to fork origin/${INPUT_BASE} (allow_fork_base_fallback=true)."
               git fetch --no-tags --filter=blob:none origin "refs/heads/${INPUT_BASE}:refs/remotes/upstream/${INPUT_BASE}"
             else
-              echo "::error::Failed to fetch upstream gitlab.com/horizon-rust/horizon (${INPUT_BASE}). Refusing to silently fall back to fork origin/${INPUT_BASE}. Re-run with allow_fork_base_fallback=true (--allow-fork-base) if upstream is temporarily unavailable and fork ${INPUT_BASE} is up to date."
+              echo "::error::Failed to fetch upstream github.com/rdbtCVS/horizon (${INPUT_BASE}). Refusing to silently fall back to fork origin/${INPUT_BASE}. Re-run with allow_fork_base_fallback=true (--allow-fork-base) if upstream is temporarily unavailable and fork ${INPUT_BASE} is up to date."
               exit 1
             fi
           fi
@@ -254,14 +254,14 @@ jobs:
             echo ""
             if [ "$base_fallback" = "true" ]; then
               echo "> [!WARNING]"
-              echo "> **Upstream fetch failed (\`gitlab.com/horizon-rust/horizon:${INPUT_BASE}\`).** Automatically fell back to fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`). Verify \`fork/${INPUT_BASE}\` matches upstream before trusting scope or baselines."
+              echo "> **Upstream fetch failed (\`github.com/rdbtCVS/horizon:${INPUT_BASE}\`).** Automatically fell back to fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`). Verify \`fork/${INPUT_BASE}\` matches upstream before trusting scope or baselines."
               echo ""
             fi
             echo "- **Ref:** \`${INPUT_REF}\` (\`${HEAD_SHA:0:12}\`)"
             if [ "$base_fallback" = "true" ]; then
               echo "- **Base:** fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`, merge base \`${MERGE_BASE:0:12}\`)"
             else
-              echo "- **Base:** \`gitlab.com/horizon-rust/horizon:${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`, merge base \`${MERGE_BASE:0:12}\`)"
+              echo "- **Base:** \`github.com/rdbtCVS/horizon:${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`, merge base \`${MERGE_BASE:0:12}\`)"
             fi
             echo "- **Flags:** rust=\`${rust_needed}\`, server=\`${server_needed}\`, launcher=\`${launcher_needed}\`, mod_api=\`${mod_api_needed}\`"
             echo "- **Touched crates:** \`${touched}\`"
@@ -800,7 +800,7 @@ jobs:
             echo ""
             if [ "$BASE_FALLBACK" = "true" ]; then
               echo "> [!WARNING]"
-              echo "> Diffed against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`gitlab.com/horizon-rust/horizon\` could not be fetched."
+              echo "> Diffed against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`github.com/rdbtCVS/horizon\` could not be fetched."
               echo ""
             fi
             cat "$summary_out"
@@ -1498,7 +1498,7 @@ jobs:
             echo ""
             if [ "$BASE_FALLBACK" = "true" ]; then
               echo "> [!WARNING]"
-              echo "> Baseline resolved against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`gitlab.com/horizon-rust/horizon\` could not be fetched."
+              echo "> Baseline resolved against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`github.com/rdbtCVS/horizon\` could not be fetched."
               echo ""
             fi
             echo "- \`tools/check_mod_api_unchanged.py --base ${MERGE_BASE:0:12} --allow-added\` (merge base with \`${BASE_REF}\`): passed"
