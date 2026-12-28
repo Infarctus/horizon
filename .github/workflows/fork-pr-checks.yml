@@ -8,10 +8,15 @@ on:
         required: true
         type: string
       base:
-        description: Upstream branch on github.com/rdbtCVS/horizon to diff against
+        description: Upstream branch on github.com/horizon-rust/horizon to diff against
         required: false
         default: main
         type: string
+      expected_base_sha:
+        description: Optional expected canonical base commit (required for fork fallback)
+        required: false
+        type: string
+        default: ""
       mode:
         description: "Check suite: pr-ready (default, scope-driven Self-check + auto mod-api), verify (parallel scope-driven clippy+tests), quick (targeted), full (all jobs, nothing skipped)"
         required: false
@@ -63,9 +68,9 @@ on:
         default: false
         type: boolean
       allow_fork_base_fallback:
-        description: Fall back to fork origin/<base> if upstream github.com/rdbtCVS/horizon cannot be fetched
+        description: Fall back to fork origin/<base> if upstream github.com/horizon-rust/horizon cannot be fetched
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -116,6 +121,8 @@ jobs:
         env:
           INPUT_REF: ${{ inputs.ref }}
           INPUT_BASE: ${{ inputs.base }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+          ALLOW_FORK_BASE_FALLBACK: ${{ inputs.allow_fork_base_fallback }}
           INPUT_CRATES: ${{ inputs.crates }}
           INPUT_RUN_IGNORED: ${{ inputs.run_ignored }}
           INPUT_TEST_FILTER: ${{ inputs.test_filter }}
@@ -131,6 +138,14 @@ jobs:
           fi
           if [[ ! "$INPUT_BASE" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$INPUT_BASE" = -* ]] || [[ "$INPUT_BASE" == *".."* ]]; then
             echo "::error::Invalid base branch name: $INPUT_BASE"
+            exit 1
+          fi
+          if [ -n "$EXPECTED_BASE_SHA" ] && [[ ! "$EXPECTED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::expected_base_sha must be a full lowercase commit SHA."
+            exit 1
+          fi
+          if [ "$ALLOW_FORK_BASE_FALLBACK" = "true" ] && [ -z "$EXPECTED_BASE_SHA" ]; then
+            echo "::error::Fork fallback requires expected_base_sha from canonical upstream."
             exit 1
           fi
           if [ "$INPUT_RUN_IGNORED" = "true" ] && [ -z "$INPUT_TEST_FILTER" ]; then
@@ -160,25 +175,30 @@ jobs:
           INPUT_BASE: ${{ inputs.base }}
           INPUT_REF: ${{ inputs.ref }}
           INPUT_MODE: ${{ inputs.mode }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
           ALLOW_FORK_BASE_FALLBACK: ${{ inputs.allow_fork_base_fallback }}
         run: |
           set -euo pipefail
           git remote remove upstream 2>/dev/null || true
-          git remote add upstream https://github.com/rdbtCVS/horizon.git
+          git remote add upstream https://github.com/horizon-rust/horizon.git
           base_fallback=false
           if ! git fetch --no-tags --filter=blob:none upstream "refs/heads/${INPUT_BASE}:refs/remotes/upstream/${INPUT_BASE}"; then
             if [ "$ALLOW_FORK_BASE_FALLBACK" = "true" ]; then
               base_fallback=true
-              echo "::warning::Failed to fetch upstream github.com/rdbtCVS/horizon (${INPUT_BASE}); falling back to fork origin/${INPUT_BASE} (allow_fork_base_fallback=true)."
+              echo "::warning::Failed to fetch upstream github.com/horizon-rust/horizon (${INPUT_BASE}); falling back to fork origin/${INPUT_BASE} (allow_fork_base_fallback=true)."
               git fetch --no-tags --filter=blob:none origin "refs/heads/${INPUT_BASE}:refs/remotes/upstream/${INPUT_BASE}"
             else
-              echo "::error::Failed to fetch upstream github.com/rdbtCVS/horizon (${INPUT_BASE}). Refusing to silently fall back to fork origin/${INPUT_BASE}. Re-run with allow_fork_base_fallback=true (--allow-fork-base) if upstream is temporarily unavailable and fork ${INPUT_BASE} is up to date."
+              echo "::error::Failed to fetch upstream github.com/horizon-rust/horizon (${INPUT_BASE}). Refusing to silently fall back to fork origin/${INPUT_BASE}. Re-run with allow_fork_base_fallback=true and expected_base_sha set to a separately verified canonical commit only if the fork base matches it."
               exit 1
             fi
           fi
 
           BASE_REF="upstream/${INPUT_BASE}"
           BASE_SHA="$(git rev-parse "$BASE_REF")"
+          if [ -n "$EXPECTED_BASE_SHA" ] && [ "$BASE_SHA" != "$EXPECTED_BASE_SHA" ]; then
+            echo "::error::Resolved base $BASE_SHA does not match expected canonical $EXPECTED_BASE_SHA."
+            exit 1
+          fi
           HEAD_SHA="$(git rev-parse HEAD)"
           MERGE_BASE="$(git merge-base HEAD "$BASE_REF")"
 
@@ -254,14 +274,14 @@ jobs:
             echo ""
             if [ "$base_fallback" = "true" ]; then
               echo "> [!WARNING]"
-              echo "> **Upstream fetch failed (\`github.com/rdbtCVS/horizon:${INPUT_BASE}\`).** Automatically fell back to fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`). Verify \`fork/${INPUT_BASE}\` matches upstream before trusting scope or baselines."
+              echo "> **Upstream fetch failed (\`github.com/horizon-rust/horizon:${INPUT_BASE}\`).** Fell back explicitly to fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`), matching the supplied expected canonical SHA."
               echo ""
             fi
             echo "- **Ref:** \`${INPUT_REF}\` (\`${HEAD_SHA:0:12}\`)"
             if [ "$base_fallback" = "true" ]; then
               echo "- **Base:** fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`, merge base \`${MERGE_BASE:0:12}\`)"
             else
-              echo "- **Base:** \`github.com/rdbtCVS/horizon:${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`, merge base \`${MERGE_BASE:0:12}\`)"
+              echo "- **Base:** \`github.com/horizon-rust/horizon:${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`, merge base \`${MERGE_BASE:0:12}\`)"
             fi
             echo "- **Flags:** rust=\`${rust_needed}\`, server=\`${server_needed}\`, launcher=\`${launcher_needed}\`, mod_api=\`${mod_api_needed}\`"
             echo "- **Touched crates:** \`${touched}\`"
@@ -800,7 +820,7 @@ jobs:
             echo ""
             if [ "$BASE_FALLBACK" = "true" ]; then
               echo "> [!WARNING]"
-              echo "> Diffed against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`github.com/rdbtCVS/horizon\` could not be fetched."
+              echo "> Diffed against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`github.com/horizon-rust/horizon\` could not be fetched."
               echo ""
             fi
             cat "$summary_out"
@@ -1498,7 +1518,7 @@ jobs:
             echo ""
             if [ "$BASE_FALLBACK" = "true" ]; then
               echo "> [!WARNING]"
-              echo "> Baseline resolved against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`github.com/rdbtCVS/horizon\` could not be fetched."
+              echo "> Baseline resolved against fork \`origin/${INPUT_BASE}\` (\`${BASE_SHA:0:12}\`) because upstream \`github.com/horizon-rust/horizon\` could not be fetched."
               echo ""
             fi
             echo "- \`tools/check_mod_api_unchanged.py --base ${MERGE_BASE:0:12} --allow-added\` (merge base with \`${BASE_REF}\`): passed"
