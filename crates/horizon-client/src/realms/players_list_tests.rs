@@ -157,23 +157,25 @@ fn players_redraw_tracks_same_code_translations_font_metrics_and_invite_count() 
         let check = |atlas: &HudAtlas, frame, label: &str, x: f32, w: f32| {
             let batch = draw(&title, atlas, (0.0, 0.0), frame);
             // Compare the painted glyphs with a literal, independently of widget registration.
-            let mut expected = HudBatch::scratch([800, 240]);
-            expected.text(atlas, label, 0.0, 0.0, u32::MAX, true);
-            let painted: Vec<_> = batch
-                .vertices
-                .iter()
-                .filter(|v| {
-                    v.text == 1
-                        && (x..x + w).contains(&v.pos[0])
-                        && (52.0..72.0).contains(&v.pos[1])
-                })
-                .map(|v| v.uv)
-                .collect();
-            assert_eq!(
-                painted,
-                expected.vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
-                "{label}"
-            );
+            for (text, bounds) in [(label, x..x + w), ("REMOVE", x + w + 8.0..548.0)] {
+                let mut expected = HudBatch::scratch([800, 240]);
+                expected.text(atlas, text, 0.0, 0.0, u32::MAX, true);
+                let painted: Vec<_> = batch
+                    .vertices
+                    .iter()
+                    .filter(|v| {
+                        v.text == 1
+                            && bounds.contains(&v.pos[0])
+                            && (52.0..72.0).contains(&v.pos[1])
+                    })
+                    .map(|v| v.uv)
+                    .collect();
+                assert_eq!(
+                    painted,
+                    expected.vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                    "{text}"
+                );
+            }
             let screen = screen(&title);
             assert!(
                 widgets::last()
