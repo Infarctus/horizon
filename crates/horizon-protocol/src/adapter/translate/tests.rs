@@ -549,11 +549,21 @@ fn outgoing_translation_preserves_payload_bytes_and_validates_before_dropping() 
         .serverbound(&[0, 0x8b, 6, 1, b'x', 0x63, 0xdd, 2])
         .unwrap();
     session.serverbound(&[3]).unwrap();
+    let packet = [0x82, 0, 1, b'x', 0xff, 0x80, 0];
+    let payload = &packet[2..];
+    let (_, translated) = serverbound(
+        &session,
+        State::Configuration,
+        packet_ids::configuration::serverbound::CUSTOM_PAYLOAD,
+        payload,
+    )
+    .unwrap()
+    .unwrap();
+    // Renumbering alone must reuse the input slice.
+    assert!(std::ptr::eq(translated.as_ref(), payload));
     // Only the id is canonicalized, even with VarInt-like bytes in the payload.
     assert_eq!(
-        session
-            .serverbound(&[0x82, 0, 1, b'x', 0xff, 0x80, 0])
-            .unwrap(),
+        session.serverbound(&packet).unwrap(),
         Some(vec![1, 1, b'x', 0xff, 0x80, 0])
     );
     assert_eq!(session.serverbound(&[0xff, 1, 42]).unwrap(), None);
