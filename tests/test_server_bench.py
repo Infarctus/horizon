@@ -13,8 +13,8 @@ from types import SimpleNamespace
 from tests.environment import patched_environment
 from tests.symlinks import symlink_or_skip
 from tools.server_bench import drain, engine_memory, horizon_server_env, parse_args, spread, spread_points, worker_utilization
-from tools.server_bench import (DONE, PERF, PUMPKIN_READY, RUN_RECORD, TICK_AVERAGE, TICK_PERCENTILES, finish_profile,
-                                pumpkin_config, report_line, start_profile, stopped_lines, tick_report, work)
+from tools.server_bench import (DONE, PERF, PUMPKIN_READY, RUN_RECORD, TICK_AVERAGE, TICK_PERCENTILES, TickSampler,
+                                finish_profile, pumpkin_config, report_line, start_profile, stopped_lines, tick_report, work)
 
 
 def run(server, bots, sent, new, waited=0.0, behaviour="mixed"):
@@ -87,6 +87,58 @@ class ServerBenchTickReportTests(unittest.TestCase):
             env = horizon_server_env(regions_on=False, region_profile=False)
         self.assertEqual(env['HORIZON_REGIONS'], '0')
         self.assertEqual(env['HORIZON_PARALLEL_TICK'], 'auto')
+
+    def sample(self, sampler, clock, ms):
+        sampler.begin()
+        if clock is not None:
+            sampler.server.lines.append(f'The game time is {clock} tick(s)')
+        sampler.server.lines.append(f'Average time per tick: {ms}ms')
+        sampler.poll()
+        sampler.server.lines.append(f'P50: {ms - 1}ms P95: {ms + 5}ms P99: {ms + 10}ms. Sample: 100')
+        sampler.poll()
+
+    def test_short_first_interval_and_longer_query_weight_by_game_ticks(self):
+        server = FakeServer(['The game time is 5 tick(s)'])  # warmup
+        sampler = TickSampler(server)
+        server.lines.append('The game time is 1000 tick(s)')
+        # One second at 20 TPS, then six seconds at 10 TPS. Both rings say 100.
+        self.sample(sampler, 1020, 20)
+        self.sample(sampler, 1080, 100)
+        self.assertEqual(tick_report(sampler.samples, False), {
+            'mspt': {'average': 80, 'p50': 79, 'p95': 85, 'p99': 90},
+            'mspt_worst_p99': 110, 'tps': 12.5})
+
+    def test_missing_clock_breaks_both_intervals_and_reset_or_stationary_clock_has_no_weight(self):
+        server = FakeServer()
+        sampler = TickSampler(server)
+        server.lines.append('The game time is 0 tick(s)')
+        for clock in (None, 50, 50, 10):
+            self.sample(sampler, clock, 100)
+        report = tick_report(sampler.samples, False)
+        self.assertIsNone(report['mspt']['average'])
+        self.assertIsNone(report['tps'])
+        self.sample(sampler, 30, 10)
+        report = tick_report(sampler.samples, False)
+        self.assertEqual(report['mspt']['average'], 10)
+        self.assertEqual(report['mspt_worst_p99'], 110)
+        self.assertEqual(report['tps'], 20)
+
+    def test_late_baseline_does_not_inflate_the_next_interval(self):
+        server = FakeServer()
+        sampler = TickSampler(server)
+        sampler.begin()
+        server.lines.extend(['The game time is 100 tick(s)', 'The game time is 120 tick(s)',
+                             'Average time per tick: 80ms', 'P50: 70ms P95: 90ms P99: 95ms. Sample: 100'])
+        sampler.poll()
+        self.sample(sampler, 140, 20)
+        self.sample(sampler, 160, 100)
+        self.assertEqual(tick_report(sampler.samples, False)['mspt']['average'], 60)
+
+    def test_no_game_clock_preserves_query_means(self):
+        sampler = TickSampler(FakeServer())
+        self.sample(sampler, None, 60)
+        self.sample(sampler, None, 100)
+        self.assertEqual(tick_report(sampler.samples, False)['mspt']['average'], 80)
 
     def test_fast_global_ticks_do_not_supply_region_tps(self):
         ticks = [{'average': 0.4, 'p50': 0.3, 'p95': 0.8, 'p99': 1.0}]
@@ -230,6 +282,9 @@ class FakeServer:
     def __init__(self, lines=()):
         self.typed = []
         self.lines = list(lines)
+
+    def count(self):
+        return len(self.lines)
 
     def console(self, line):
         self.typed.append(line)
