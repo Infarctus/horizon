@@ -1475,6 +1475,87 @@ fn world_search_hint_is_gray_and_only_shown_empty_and_unfocused() {
 }
 
 #[test]
+fn world_rows_keep_filtered_order_and_selection_across_draws() {
+    use crate::widgets::{self, Kind, What};
+
+    let mut f = Fixture::new();
+    f.world("A", "Hidden");
+    f.world("B", "Øcho %s");
+    f.world("C-ØCHO", "Folder match");
+    f.title.enter_singleplayer();
+    let Mode::Select { worlds, .. } = &mut f.title.mode else {
+        unreachable!()
+    };
+    worlds.sort_by(|a, b| a.folder.cmp(&b.folder));
+    f.title.type_text("øChO");
+    f.title.click(240.0, 96.0, (480.0, 262.0));
+
+    let atlas = atlas();
+    let draw = |title: &Title, width, frame| {
+        widgets::end_frame(frame);
+        widgets::set_narrating(true);
+        let mut batch = HudBatch::scratch([width, 262]);
+        title.draw(&atlas, &mut batch, (240.0, 60.0), true, &mut |_, _| {});
+        widgets::end_frame(frame + 1);
+        let narration = widgets::take_last_narration();
+        widgets::set_narrating(false);
+        let rows = widgets::last_labelled()
+            .into_iter()
+            .filter(|w| w.kind == Kind::Row)
+            .map(|w| (w.label, w.x, w.y))
+            .collect::<Vec<_>>();
+        let list = narration
+            .items
+            .into_iter()
+            .find_map(|item| match item.what {
+                What::List {
+                    total,
+                    hovered,
+                    selected,
+                    ..
+                } => Some((total, hovered.map(|r| r.index), selected.map(|r| r.index))),
+                _ => None,
+            });
+        (rows, list)
+    };
+    assert_eq!(
+        draw(&f.title, 480, 101),
+        (
+            vec![
+                ("Øcho %s".into(), 105.0, 51.0),
+                ("Folder match".into(), 105.0, 87.0)
+            ],
+            Some((2, Some(0), Some(1))),
+        )
+    );
+
+    // The same search after a rename and resize must use the current saves.
+    let Mode::Select { worlds, .. } = &mut f.title.mode else {
+        unreachable!()
+    };
+    worlds[1].name = "Renamed".into();
+    assert_eq!(
+        draw(&f.title, 520, 103),
+        (
+            vec![("Folder match".into(), 125.0, 51.0)],
+            Some((1, Some(0), Some(0))),
+        )
+    );
+    f.title.search.clear();
+    assert_eq!(
+        draw(&f.title, 520, 105),
+        (
+            vec![
+                ("Hidden".into(), 125.0, 51.0),
+                ("Renamed".into(), 125.0, 87.0),
+                ("Folder match".into(), 125.0, 123.0)
+            ],
+            Some((3, Some(0), Some(2))),
+        )
+    );
+}
+
+#[test]
 fn scrolled_world_list_draws_inside_the_list_and_drags_its_scroller() {
     let mut f = Fixture::new();
     for i in 0..10 {
