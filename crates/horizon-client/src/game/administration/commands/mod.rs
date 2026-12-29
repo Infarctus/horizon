@@ -3841,6 +3841,7 @@ impl Game<'_> {
     }
     /// `ItemPredicateArgument`: the item test and its `[...]` component
     /// tests (presence, `=` equality, `~` sub-predicates, `!` negation, `|` alternatives).
+    #[allow(dead_code)]
     pub(super) fn stack_matches(&self, predicate: &ItemInput, stack: &ItemStack) -> bool {
         item_predicate::stack_matches(self, predicate, stack)
     }
@@ -3916,9 +3917,10 @@ impl Game<'_> {
             v.push(g.carried.clone());
             v
         };
+        let matcher = item_predicate::StackPredicate::new(predicate);
         let matching: Vec<bool> = all(self)
             .iter()
-            .map(|s| s.as_ref().is_some_and(|s| self.stack_matches(predicate, s)))
+            .map(|s| s.as_ref().is_some_and(|s| matcher.matches(self, s)))
             .collect();
         let provenance = !counting && self.provenance_player_destruction_on();
         let mut cleared = Vec::new();
