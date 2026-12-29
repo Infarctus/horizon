@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tests.environment import patched_environment
 from tests.symlinks import symlink_or_skip
@@ -133,6 +134,26 @@ class ServerBenchTickReportTests(unittest.TestCase):
         self.sample(sampler, 140, 20)
         self.sample(sampler, 160, 100)
         self.assertEqual(tick_report(sampler.samples, False)['mspt']['average'], 60)
+
+    def test_timeout_uses_only_the_clock_available_at_the_deadline(self):
+        for on_time, expected in ((True, 60), (False, 100)):
+            with self.subTest(on_time=on_time):
+                server = FakeServer()
+                sampler = TickSampler(server)
+                server.lines.append('The game time is 100 tick(s)')
+                with patch('tools.server_bench.time.monotonic', return_value=0) as clock:
+                    sampler.begin()
+                    if on_time:
+                        server.lines.append('The game time is 140 tick(s)')
+                    clock.return_value = 5
+                    sampler.poll()  # No tick query reply by the deadline.
+                if not on_time:
+                    server.lines.append('The game time is 140 tick(s)')
+                self.sample(sampler, 160, 20)
+                self.sample(sampler, 180, 100)
+                # The first 20-tick interval counts only if its start was known at timeout.
+                self.assertEqual(len(sampler.samples), 2)
+                self.assertEqual(tick_report(sampler.samples, False)['mspt']['average'], expected)
 
     def test_no_game_clock_preserves_query_means(self):
         sampler = TickSampler(FakeServer())
