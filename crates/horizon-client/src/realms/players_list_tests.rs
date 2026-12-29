@@ -154,7 +154,26 @@ fn players_redraw_tracks_same_code_translations_font_metrics_and_invite_count() 
         title.tab_dir(false, SIZE);
         // The remove button ends at 548, with an eight-pixel gap before it.
         // Each solid bitmap glyph advances its cell width plus one.
-        let check = |label: &str, x: f32, w: f32| {
+        let check = |atlas: &HudAtlas, frame, label: &str, x: f32, w: f32| {
+            let batch = draw(&title, atlas, (0.0, 0.0), frame);
+            // Compare the painted glyphs with a literal, independently of widget registration.
+            let mut expected = HudBatch::scratch([800, 240]);
+            expected.text(atlas, label, 0.0, 0.0, u32::MAX, true);
+            let painted: Vec<_> = batch
+                .vertices
+                .iter()
+                .filter(|v| {
+                    v.text == 1
+                        && (x..x + w).contains(&v.pos[0])
+                        && (52.0..72.0).contains(&v.pos[1])
+                })
+                .map(|v| v.uv)
+                .collect();
+            assert_eq!(
+                painted,
+                expected.vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                "{label}"
+            );
             let screen = screen(&title);
             assert!(
                 widgets::last()
@@ -168,16 +187,12 @@ fn players_redraw_tracks_same_code_translations_font_metrics_and_invite_count() 
             );
             assert_eq!(screen.player_control_at((x - 1.0, 53.0), SIZE), None);
         };
-        draw(&title, &atlas, (0.0, 0.0), 2);
-        check("OP", 436.0, 34.0);
+        check(&atlas, 2, "OP", 436.0, 34.0);
         crate::lang::scoped(translated, || {
-            draw(&title, &atlas, (0.0, 0.0), 3);
-            check("GIVE", 418.0, 52.0);
-            draw(&title, &narrow, (0.0, 0.0), 4);
-            check("GIVE", 458.0, 36.0);
+            check(&atlas, 3, "GIVE", 418.0, 52.0);
+            check(&narrow, 4, "GIVE", 458.0, 36.0);
         });
-        draw(&title, &narrow, (0.0, 0.0), 5);
-        check("OP", 468.0, 26.0);
+        check(&narrow, 5, "OP", 468.0, 26.0);
         if let Mode::Realms(screen) = &mut title.mode
             && let SubScreen::Configure {
                 detail: Some(Ok(realm)),
