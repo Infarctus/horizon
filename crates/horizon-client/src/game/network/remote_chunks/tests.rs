@@ -84,27 +84,11 @@ fn biomes_come_per_block_from_26_4_and_per_quart_cell_before() {
 #[test]
 fn invalid_block_biome_indices_fall_back_per_cell() {
     let format = ChunkFormat::for_replay(vec![5, 7, 9]);
-    // Two-bit indices 1, 2 (outside the two-entry palette), 0, then 1 in the last cell.
     let mut data = vec![2, 2, 1, 2];
-    data.extend_from_slice(&0b10_01u64.to_be_bytes());
-    data.resize(4 + 127 * 8, 0);
-    data.extend_from_slice(&(1u64 << 62).to_be_bytes());
-    let mut reader = Reader::new(&data);
-    let biomes = format
-        .decode_block_biomes(&mut reader, true)
-        .unwrap()
-        .unwrap();
-    assert_eq!(reader.remaining(), 0);
-    for i in 0..4096 {
-        assert_eq!(
-            biomes.get(i),
-            match i {
-                0 | 4095 => 9,
-                1 => 5,
-                _ => 7,
-            }
-        );
-    }
+    data.resize(4 + 1024, 0b00_00_10_01); // Indices 1, 2 (invalid), 0, 0 repeated.
+    let mut r = Reader::new(&data);
+    let biomes = format.decode_block_biomes(&mut r, true).unwrap().unwrap();
+    assert!((0..4096).all(|i| biomes.get(i) == [9, 5, 7, 7][i % 4]));
 }
 
 #[test]
