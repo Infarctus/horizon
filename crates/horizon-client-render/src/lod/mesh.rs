@@ -10,7 +10,6 @@ use crate::{
 use horizon_assets::model::Direction;
 use horizon_core::position::BlockPos;
 use horizon_world::registry::BlockStateId;
-use std::collections::BTreeMap;
 
 mod tint;
 use tint::TileTints;
@@ -509,8 +508,8 @@ struct Rect {
     u1: f32,
     v1: f32,
 }
-/// Faces by what they merge by: their key and their look (`Look`).
-type Faces<L> = BTreeMap<(FaceKey, L), Vec<Rect>>;
+/// Keep the merge key with each rectangle until emission, without a buffer per key.
+type Faces<L> = Vec<((FaceKey, L), Rect)>;
 fn add_face<L: Look>(
     faces: &mut Faces<L>,
     direction: Direction,
@@ -541,7 +540,7 @@ fn add_face<L: Look>(
                 FaceKind::Solid
             },
         };
-        faces.entry((key, paint.look)).or_default().push(rect);
+        faces.push(((key, paint.look), rect));
     }
 }
 
@@ -1057,22 +1056,22 @@ fn mesh_columns_with_backing<L: Look>(
             }
         }
     }
+    finish_faces(faces, key.level)
+}
+
+fn finish_faces<L: Look>(mut faces: Faces<L>, level: u8) -> SectionMesh {
+    merge(&mut faces);
     let mut mesh = SectionMesh::default();
-    // Merged first, to size the vertex lists once; only a face `emit` cuts
-    // into pieces grows them.
+    // Only a face `emit` cuts into pieces grows the vertex lists.
     let mut quads = [0usize; 2];
-    for ((face, _), rects) in &mut faces {
-        merge(rects);
-        let sides = if face.two_sided(key.level) { 2 } else { 1 };
-        quads[usize::from(face.kind != FaceKind::Solid)] += sides * rects.len();
+    for &((face, _), _) in &faces {
+        let sides = if face.two_sided(level) { 2 } else { 1 };
+        quads[usize::from(face.kind != FaceKind::Solid)] += sides;
     }
     mesh.solid.reserve(quads[0] * 4);
     mesh.translucent.reserve(quads[1] * 4);
-    for (group, rects) in faces {
-        let back = group.0.two_sided(key.level);
-        for rect in rects {
-            emit(&mut mesh, group, rect, back)
-        }
+    for (group, rect) in faces {
+        emit(&mut mesh, group, rect, group.0.two_sided(level));
     }
     mesh.finish_sprite_layers();
     mesh
@@ -1348,49 +1347,42 @@ fn add_side<L: Look>(
     }
 }
 
-fn merge(rects: &mut Vec<Rect>) {
-    rects.sort_unstable_by(|a, b| {
-        a.v0.total_cmp(&b.v0)
-            .then(a.v1.total_cmp(&b.v1))
-            .then(a.u0.total_cmp(&b.u0))
-            .then(a.u1.total_cmp(&b.u1))
-    });
-    let mut end = 0;
-    for i in 0..rects.len() {
-        let rect = rects[i];
-        if end > 0
-            && rects[end - 1].v0 == rect.v0
-            && rects[end - 1].v1 == rect.v1
-            && rects[end - 1].u1 == rect.u0
-        {
-            rects[end - 1].u1 = rect.u1;
-        } else {
-            rects[end] = rect;
-            end += 1
-        }
+fn merge<L: Look>(faces: &mut Faces<L>) {
+    // Restore key order first. Within a key both passes order all four coordinates,
+    // so only bit-identical rectangles tie.
+    faces.sort_unstable_by_key(|&(key, _)| key);
+    for group in faces.chunk_by_mut(|a, b| a.0 == b.0) {
+        group.sort_unstable_by(|(_, a), (_, b)| {
+            a.v0.total_cmp(&b.v0)
+                .then(a.v1.total_cmp(&b.v1))
+                .then(a.u0.total_cmp(&b.u0))
+                .then(a.u1.total_cmp(&b.u1))
+        });
     }
-    rects.truncate(end);
-    rects.sort_unstable_by(|a, b| {
-        a.u0.total_cmp(&b.u0)
-            .then(a.u1.total_cmp(&b.u1))
-            .then(a.v0.total_cmp(&b.v0))
-            .then(a.v1.total_cmp(&b.v1))
-    });
-    end = 0;
-    for i in 0..rects.len() {
-        let rect = rects[i];
-        if end > 0
-            && rects[end - 1].u0 == rect.u0
-            && rects[end - 1].u1 == rect.u1
-            && rects[end - 1].v1 == rect.v0
-        {
-            rects[end - 1].v1 = rect.v1;
+    faces.dedup_by(|(key, rect), (prev, last)| {
+        if key == prev && last.v0 == rect.v0 && last.v1 == rect.v1 && last.u1 == rect.u0 {
+            last.u1 = rect.u1;
+            true
         } else {
-            rects[end] = rect;
-            end += 1
+            false
         }
+    });
+    for group in faces.chunk_by_mut(|a, b| a.0 == b.0) {
+        group.sort_unstable_by(|(_, a), (_, b)| {
+            a.u0.total_cmp(&b.u0)
+                .then(a.u1.total_cmp(&b.u1))
+                .then(a.v0.total_cmp(&b.v0))
+                .then(a.v1.total_cmp(&b.v1))
+        });
     }
-    rects.truncate(end);
+    faces.dedup_by(|(key, rect), (prev, last)| {
+        if key == prev && last.u0 == rect.u0 && last.u1 == rect.u1 && last.v1 == rect.v0 {
+            last.v1 = rect.v1;
+            true
+        } else {
+            false
+        }
+    });
 }
 /// The widest face `emit` writes, in blocks: its UVs, counted from the face's
 /// corner, must stay within `TerrainVertex::tiled`'s range.

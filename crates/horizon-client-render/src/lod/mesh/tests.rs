@@ -1229,3 +1229,71 @@ fn negative_parent_clips_chunks_without_internal_piece_walls() {
         "cut faces keep finite voxel bounds"
     );
 }
+
+#[test]
+fn far_face_groups_emit_in_key_then_merged_rect_order() {
+    let base = FaceKey {
+        direction: Direction::Up,
+        plane: 2.0f32.to_bits(),
+        overlay: 0,
+        layer: 7,
+        light: 240,
+        mirror: false,
+        color: u32::MAX,
+        kind: FaceKind::Solid,
+    };
+    let a = (base, [1, 2]);
+    let b = (base, [1, 3]);
+    let overlay = (
+        FaceKey {
+            overlay: 1,
+            layer: 3,
+            ..base
+        },
+        [1, 1],
+    );
+    let water = (
+        FaceKey {
+            kind: FaceKind::Water,
+            ..base
+        },
+        [2, 1],
+    );
+    let rect = |u0, v0, u1, v1| Rect { u0, v0, u1, v1 };
+    let unit = rect(0., 0., 1., 1.);
+    let side = rect(2., 0., 3., 1.);
+    let actual = finish_faces(
+        vec![
+            (overlay, unit),
+            (b, side),
+            (a, rect(1., 1., 2., 2.)),
+            (water, unit),
+            (a, rect(0., 1., 1., 2.)),
+            (b, side),
+            (a, rect(1., 0., 2., 1.)),
+            (a, unit),
+            (a, rect(0., 3., 1., 4.)),
+        ],
+        0,
+    );
+    let mut expected = SectionMesh::default();
+    // The narrower rectangle sorts first after the two rows join vertically.
+    emit(&mut expected, a, rect(0., 3., 1., 4.), false);
+    emit(&mut expected, a, rect(0., 0., 2., 2.), false);
+    emit(&mut expected, b, side, false);
+    emit(&mut expected, b, side, false);
+    emit(&mut expected, water, unit, true);
+    emit(&mut expected, overlay, unit, false);
+    for (got, want) in [
+        (&actual.solid, &expected.solid),
+        (&actual.translucent, &expected.translucent),
+    ] {
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(got),
+            bytemuck::cast_slice::<_, u8>(want)
+        );
+    }
+    assert_eq!(actual.solid_looks, expected.solid_looks);
+    assert_eq!(actual.translucent_looks, expected.translucent_looks);
+    assert_eq!(actual.sprite_layers, [3, 7]);
+}
