@@ -3841,7 +3841,13 @@ impl Game<'_> {
     }
     /// `ItemPredicateArgument`: the item test and its `[...]` component
     /// tests (presence, `=` equality, `~` sub-predicates, `!` negation, `|` alternatives).
-    #[allow(dead_code)]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "keep the single-stack entry point for compatibility and tests"
+        )
+    )]
     pub(super) fn stack_matches(&self, predicate: &ItemInput, stack: &ItemStack) -> bool {
         item_predicate::stack_matches(self, predicate, stack)
     }
