@@ -530,6 +530,8 @@ fn round_one_readers_do_not_report_false_corruption() {
                 for _ in 0..10_000 {
                     let record = store.read(key).unwrap().unwrap();
                     assert!(records.contains(&record));
+                    let buffered = store.read_buffered(key).unwrap().unwrap();
+                    assert!(records.iter().any(|value| value.as_slice() == &*buffered));
                 }
             });
         }
