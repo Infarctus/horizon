@@ -91,6 +91,7 @@ class ServerBenchTickReportTests(unittest.TestCase):
 
     def sample(self, sampler, clock, ms):
         sampler.begin()
+        sampler.server.flush_markers()
         if clock is not None:
             sampler.server.lines.append(f'The game time is {clock} tick(s)')
         sampler.server.lines.append(f'Average time per tick: {ms}ms')
@@ -154,6 +155,31 @@ class ServerBenchTickReportTests(unittest.TestCase):
                 # The first 20-tick interval counts only if its start was known at timeout.
                 self.assertEqual(len(sampler.samples), 2)
                 self.assertEqual(tick_report(sampler.samples, False)['mspt']['average'], expected)
+
+    def test_late_tick_reply_cannot_complete_the_next_query(self):
+        for early_poll in (False, True):
+            with self.subTest(early_poll=early_poll):
+                server = FakeServer()
+                sampler = TickSampler(server)
+                server.lines.append('The game time is 100 tick(s)')
+                with patch('tools.server_bench.time.monotonic', return_value=0) as clock:
+                    sampler.begin()
+                    server.lines.append('The game time is 120 tick(s)')
+                    clock.return_value = 5
+                    sampler.poll()
+                sampler.begin()
+                server.lines.extend(['Average time per tick: 20ms', 'P50: 19ms P95: 25ms P99: 30ms'])
+                if early_poll:
+                    sampler.poll()
+                    self.assertEqual(sampler.samples, [])
+                server.flush_markers()
+                server.lines.extend(['The game time is 180 tick(s)', 'Average time per tick: 100ms',
+                                     'P50: 99ms P95: 105ms P99: 110ms'])
+                sampler.poll()
+                report = tick_report(sampler.samples, False)
+                self.assertEqual(report['mspt']['average'], 100)
+                self.assertEqual(report['tps'], 10)
+                self.assertEqual(sampler.samples[0]['ticks'], 60)
 
     def test_no_game_clock_preserves_query_means(self):
         sampler = TickSampler(FakeServer())
@@ -302,6 +328,7 @@ class FakeServer:
 
     def __init__(self, lines=()):
         self.typed = []
+        self.markers = []
         self.lines = list(lines)
 
     def count(self):
@@ -309,6 +336,12 @@ class FakeServer:
 
     def console(self, line):
         self.typed.append(line)
+        if line.startswith('say '):
+            self.markers.append('[Server] ' + line[4:])
+
+    def flush_markers(self):
+        self.lines.extend(self.markers)
+        self.markers.clear()
 
     def since(self, n):
         return self.lines[n:]

@@ -653,24 +653,49 @@ class TickSampler:
         server.console('time query gametime')
         self.pending = None
         self.samples = []
+        self.marker = None
+        self.timeouts = 0
 
     def begin(self):
         if self.start is not None:
             self.previous = parse_gametime(self.server.since(self.start))
             self.start = None
         self.clock_start = self.server.count()
+        if self.marker:
+            self.server.console('say ' + self.marker)
         self.server.console('time query gametime')
         self.pending = tick_query_start(self.server)
 
     def poll(self):
+        # After a timeout, wait for a unique console marker before accepting either
+        # reply. The previous clock and timing lines can still be queued together.
+        if self.marker:
+            for i, line in enumerate(self.server.since(self.clock_start)):
+                if self.marker in line:
+                    self.clock_start += i + 1
+                    self.pending['from'] = self.clock_start
+                    break
+            else:
+                if time.monotonic() >= self.pending['deadline']:
+                    self.finish_timeout(None)
+                return
+            self.marker = None
         sample, done = tick_query_poll(self.server, self.pending)
         if not done:
             return
         # A delayed baseline or timed-out reply may precede this query’s own reading.
         current = parse_gametime(reversed(self.server.since(self.clock_start)))
-        if sample is not None:
-            sample['ticks'] = current - self.previous if current is not None and self.previous is not None else None
-            self.samples.append(sample)
+        if sample is None:
+            self.finish_timeout(current)
+            return
+        sample['ticks'] = current - self.previous if current is not None and self.previous is not None else None
+        self.samples.append(sample)
+        self.previous = current
+        self.pending = None
+
+    def finish_timeout(self, current):
+        self.timeouts += 1
+        self.marker = f'BENCHSYNC{self.timeouts}X'
         # Even a timed-out query ends an interval. Never bridge a missing clock reading.
         self.previous = current
         self.pending = None
