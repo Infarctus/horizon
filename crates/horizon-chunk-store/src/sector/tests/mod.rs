@@ -492,6 +492,7 @@ fn buffered_read_rejects_stale_tail_corruption_and_io_errors() {
     let key = Key::chunk(0, 0);
     let data = b"unchanged prefix";
     store.write(&[(key, Some(data))]).unwrap();
+    store.sync().unwrap();
     let region = store.region(key.region(), false).unwrap().unwrap();
     let entry = region.table(key.kind).unwrap().load(key.slot());
     let at = u64::from(format::unpack(entry.0).0) << region.shift;
