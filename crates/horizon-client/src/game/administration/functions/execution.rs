@@ -117,7 +117,7 @@ impl Game<'_> {
         // clone its lines, so the loop below borrows them instead; a `$` line
         // without parameters cannot come from `parse_function`, and a
         // programmatically built one keeps the old substitution path.
-        let substituted = if f.is_macro()
+        let mut substituted = if f.is_macro()
             || f.lines
                 .iter()
                 .any(|l| matches!(l, datapack::FunctionLine::Macro(_)))
@@ -162,8 +162,15 @@ impl Game<'_> {
             ..source
         };
         for (index, entry) in f.lines.iter().enumerate() {
-            let line = match &substituted {
-                Some(lines) => lines[index].as_str(),
+            let owned;
+            let line = match &mut substituted {
+                Some(lines) => {
+                    // Consume each substituted line so a recursive call does not
+                    // retain its caller's completed strings, as the previous
+                    // consuming loop released them while iterating.
+                    owned = std::mem::take(&mut lines[index]);
+                    owned.as_str()
+                }
                 None => match entry {
                     datapack::FunctionLine::Command(c) => c.as_str(),
                     datapack::FunctionLine::Macro(_) => {
