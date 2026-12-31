@@ -47,8 +47,10 @@ fn sequence() -> [Clientbound; 4] {
 fn check(bodies: &[Vec<u8>]) -> Result<()> {
     if bodies.len() != 16_384
         || bodies
-            .chunks_exact(EXPECTED.len())
-            .any(|round| round != EXPECTED)
+            .as_chunks::<{ EXPECTED.len() }>()
+            .0
+            .iter()
+            .any(|round| round.as_slice() != EXPECTED)
     {
         return Err("packet.encode: unexpected packet count or body".into());
     }
