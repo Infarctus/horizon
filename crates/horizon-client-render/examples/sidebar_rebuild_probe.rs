@@ -1,14 +1,24 @@
-//! Baseline probe for the scoreboard sidebar rebuild (CAND-S23-01): the
+//! Baseline and cache probe for the scoreboard sidebar rebuild (#32384): the
 //! per-rebuild cost of the production functions `sidebar_contents` +
 //! `sidebar_draws` on a representative board (15 visible rows, 200 hidden
 //! `#` holders, team prefix/suffix/colour, blank and styled number formats,
 //! legacy `§` codes). Counting global allocator deltas + wall time per rep,
 //! split between the contents (text build) half and the draws (shape/emit)
-//! half, plus an FNV-1a fold of the draws as a determinism guard (identical
-//! on every rep and every build). The font is a synthetic metrics-only
-//! space-provider font, so the probe needs no game resources.
+//! half, plus an FNV-1a fold of the draws' Debug representation as a
+//! determinism guard (identical on every rep and every build; matching folds
+//! support draw-sequence equivalence, not pixel-identical frames). The font
+//! is a synthetic metrics-only space-provider font, so the probe needs no
+//! game resources; it understates real glyph shaping in the draws half.
 //!
-//! `cargo run --release -p horizon-client-render --example sidebar_rebuild_probe [-- --reps N] [--json]`
+//! `--cache` measures the shipping `SidebarCache` path instead: hit frames
+//! (board unchanged) and a churn control that mutates one shown score per rep
+//! so every call misses. The churn control keeps the visible output unchanged
+//! (Player00 keeps its blank format and the first row), so it bounds the
+//! rebuild-plus-validation cost of a miss rather than a worst-case re-render.
+//! Objective selection, hook dispatch, settings lookup and painting live in
+//! the game crate and are outside this probe's scope.
+//!
+//! `cargo run --release -p horizon-client-render --example sidebar_rebuild_probe [-- --reps N] [--json] [--cache]`
 
 use horizon_assets::resource_source::Resource;
 use horizon_client_render::font::Font;
