@@ -320,8 +320,7 @@ impl Menu {
             && matches!(self.state.kind, Kind::Inventory | Kind::Crafting)
             && self.state.recipe_hint.is_none()
             && !env.recipes.has_mod_crafting()
-            && !crate::native_client_hooks::has_mods()
-            && !crate::native_client_hooks::crafting_recipe_choice_listens()
+            && !crate::native_client_hooks::crafting_match_can_change()
             && !grid
                 .iter()
                 .flatten()
