@@ -150,7 +150,7 @@ fn mean(v: &[Duration]) -> Duration {
 /// The matched "after" arm: the shipping `SidebarCache` path. Hit frames keep
 /// the board unchanged; the churn control mutates one shown score per rep so
 /// every call misses, bounding the non-regression cost of a miss. The hit
-/// fold must equal the uncached baseline fold (byte-identical output).
+/// fold must equal the uncached baseline fold (matching Debug representations).
 fn measure_cache(board: &Scoreboard, objective: &Objective, font: &Font, reps: usize, json: bool) {
     const BACKGROUND: u32 = 0xC0000000;
     const HEADER: u32 = 0x40000000;

@@ -1023,20 +1023,20 @@ impl SidebarCache {
 }
 
 /// True when a component tree resolves through state outside the cache key:
-/// key bindings (`keybind`), player profiles and atlas sprites (inline
-/// objects, selected by `object`/`player`/`sprite` exactly as
-/// `inline_object_fields` does). Such text must be rebuilt every call rather
-/// than served from the cache. `selector` resolves to its literal string and
-/// `nbt` gets no contents hook on this path, so both are deterministic.
+/// key bindings (`keybind`, resolved through `key_display` when the value is
+/// a string) and inline objects (player profiles, atlas sprites), detected
+/// with `inline_object_fields` itself so the walk cannot drift from the
+/// decoder. Such text must be rebuilt every call rather than served from the
+/// cache. `selector` resolves to its literal string and `nbt` gets no
+/// contents hook on this path, so both are deterministic.
 fn has_live_state(c: &crate::scoreboard::Comp) -> bool {
     match c {
         serde_json::Value::Array(list) => list.iter().any(has_live_state),
         serde_json::Value::Object(o) => {
-            let object = o.get("object").and_then(serde_json::Value::as_str);
-            let object_missing = object.is_none();
-            o.contains_key("keybind")
-                || (o.contains_key("player") && (object == Some("player") || object_missing))
-                || (o.contains_key("sprite") && (object == Some("atlas") || object_missing))
+            o.get("keybind")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                || crate::component::inline_object_fields(o).is_some()
                 || o.values().any(has_live_state)
         }
         _ => false,
@@ -2295,10 +2295,21 @@ mod sidebar_cache_tests {
     }
 
     #[test]
-    fn keybind_in_score_display_and_team_affix_bypasses() {
+    fn keybind_in_score_display_bypasses() {
         let mut board = board();
         board.score_mut("Player0", "sidebar").display =
             Some(serde_json::json!({"text": "", "extra": [{"keybind": "key.jump"}]}));
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn keybind_in_team_affix_bypasses() {
+        let mut board = board();
         board.team_mut("red").unwrap().prefix = serde_json::json!({"keybind": "key.sneak"});
         let font = font();
         let mut cache = SidebarCache::default();
