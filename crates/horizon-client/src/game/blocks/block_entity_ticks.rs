@@ -807,10 +807,25 @@ impl Game<'_> {
     /// read them (`SceneCollisions::shulker_collision_state`), as
     /// `sync_moving_pistons` does for pistons.
     pub(super) fn sync_shulkers(&mut self) {
-        self.world.shulkers.clear();
-        self.world
-            .shulkers
-            .extend(self.be_anims.shulkers.iter().map(|(p, s)| (*p, s.clone())));
+        let lids = &self.be_anims.shulkers;
+        let snapshot = &mut self.world.shulkers;
+        // Client pruning and piston moves can replace a key without changing
+        // the count. Only reuse the snapshot if every position still matches.
+        if snapshot.len() == lids.len()
+            && lids.iter().all(|(pos, lid)| {
+                let Some(previous) = snapshot.get_mut(pos) else {
+                    return false;
+                };
+                if previous != lid {
+                    *previous = lid.clone();
+                }
+                true
+            })
+        {
+            return;
+        }
+        snapshot.clear();
+        snapshot.extend(lids.iter().map(|(p, s)| (*p, s.clone())));
     }
     /// `BlockState.getTicker` of every state, for the block entities ticked
     /// here. A creaking heart keeps its slot while uprooted (see
