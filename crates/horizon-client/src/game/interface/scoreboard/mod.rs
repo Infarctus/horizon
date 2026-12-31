@@ -110,6 +110,8 @@ pub(super) struct ScoreState {
     loaded: bool,
     recorded: Recorded,
     entity_holders: EntityHolderCache,
+    /// The displayed sidebar's draws, rebuilt only when its inputs change.
+    sidebar_cache: std::cell::RefCell<hud_overlays::SidebarCache>,
 }
 
 #[path = "client_snapshot.rs"]
@@ -1097,23 +1099,36 @@ impl Game<'_> {
         let Some(objective) = self.sidebar_objective() else {
             return;
         };
-        let mut contents = hud_overlays::sidebar_contents(board, objective);
-        if mod_api::__private::listened(mod_api::HookId::DrawnText) {
+        let draws = if mod_api::__private::listened(mod_api::HookId::DrawnText) {
+            // Listeners must observe per-frame text: build uncached, as before.
+            let mut contents = hud_overlays::sidebar_contents(board, objective);
             use mod_api::DrawnTextKind as Kind;
             self.drawn_text(Kind::SidebarTitle, &mut contents.0);
             for line in &mut contents.1 {
                 self.drawn_text(Kind::SidebarLine, &mut line.name);
                 self.drawn_text(Kind::SidebarScore, &mut line.score);
             }
-        }
-        let draws = hud_overlays::sidebar_draws(
-            batch.width as i32,
-            batch.height as i32,
-            contents,
-            &self.gui.atlas.font,
-            self.settings.text_background(0.3),
-            self.settings.text_background(0.4),
-        );
+            hud_overlays::sidebar_draws(
+                batch.width as i32,
+                batch.height as i32,
+                contents,
+                &self.gui.atlas.font,
+                self.settings.text_background(0.3),
+                self.settings.text_background(0.4),
+            )
+            .into()
+        } else {
+            self.score.sidebar_cache.borrow_mut().draws(
+                board,
+                objective,
+                &self.gui.atlas.font,
+                batch.width as i32,
+                batch.height as i32,
+                self.settings.text_background(0.3),
+                self.settings.text_background(0.4),
+                horizon_client::lang::generation(),
+            )
+        };
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
 }
