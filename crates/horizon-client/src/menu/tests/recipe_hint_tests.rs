@@ -91,3 +91,51 @@ fn a_rebuilt_mod_grid_keeps_the_placed_recipe_behind_a_replacement() {
         assert!(menu.slot(1).is_none());
     });
 }
+
+fn stackable_logs(env: &Env) -> Items {
+    let mut items = env.items.clone();
+    for id in ["test:log", "test:planks"] {
+        std::sync::Arc::make_mut(&mut items.items).insert(
+            id.into(),
+            crate::items::ItemInfo {
+                max_stack: 64,
+                ..Default::default()
+            },
+        );
+    }
+    items
+}
+
+#[test]
+fn shift_crafting_equal_outputs_only_awards_the_placed_recipe_once() {
+    bare_env(|base| {
+        let mut recipes = overlapping();
+        let Recipe::Shapeless { result, .. } = &mut recipes.crafting[1].1 else {
+            unreachable!()
+        };
+        result.item = Some("test:planks".into());
+        let items = stackable_logs(base);
+        let env = Env {
+            items: &items,
+            recipes: &recipes,
+            ..*base
+        };
+        for kind in [Kind::Inventory, Kind::Crafting] {
+            let mut menu = Menu::new(kind);
+            menu.set_player_item(0, Some(ItemStack::new("test:log", 3)));
+            menu.place_recipe(&env, "minecraft:b", true, false, None);
+            menu.click(&env, 0, 0, Input::QuickMove).unwrap();
+            let awards: Vec<_> = menu.crafted.iter().map(|(id, _)| id.as_str()).collect();
+            assert_eq!(awards, ["minecraft:b", "minecraft:a", "minecraft:a"]);
+            assert_eq!(
+                menu.containers[PLAYER]
+                    .iter()
+                    .flatten()
+                    .map(|s| s.count)
+                    .sum::<u32>(),
+                16
+            );
+            assert!(menu.crafting_inputs().iter().all(Option::is_none));
+        }
+    });
+}

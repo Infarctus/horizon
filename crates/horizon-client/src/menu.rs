@@ -1295,11 +1295,7 @@ impl Menu {
     /// `quickMoveStack` of the menu's kind; the moved stack's original copy
     /// (None when nothing moved).
     fn quick_move(&mut self, env: &Env, index: usize) -> Option<ItemStack> {
-        quick_move::quick_move(self, env, index)
-    }
-
-    fn quick_move_stack(&mut self, env: &Env, index: usize, stack: ItemStack) -> Option<ItemStack> {
-        quick_move::quick_move_stack(self, env, index, stack)
+        quick_move::quick_move(self, env, index, false)
     }
 }
 
