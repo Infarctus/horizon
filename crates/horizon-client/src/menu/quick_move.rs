@@ -41,24 +41,26 @@ pub(super) fn quick_move(
         maps.with_staged(&mut |maps| {
             let mut result = stack.clone();
             Menu::map_crafted(Some(maps), &mut result);
-            moved = quick_move_stack(
-                menu,
+            moved = menu.quick_move_stack(
                 &Env {
                     maps: Some(maps),
                     ..*env
                 },
                 index,
                 result,
-                false,
             );
             moved.is_some()
         });
         return moved;
     }
-    quick_move_stack(menu, env, index, stack, repeated)
+    if repeated {
+        quick_move_stack(menu, env, index, stack, true)
+    } else {
+        menu.quick_move_stack(env, index, stack)
+    }
 }
 
-fn quick_move_stack(
+pub(super) fn quick_move_stack(
     menu: &mut Menu,
     env: &Env,
     index: usize,

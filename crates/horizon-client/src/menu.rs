@@ -1297,6 +1297,10 @@ impl Menu {
     fn quick_move(&mut self, env: &Env, index: usize) -> Option<ItemStack> {
         quick_move::quick_move(self, env, index, false)
     }
+
+    fn quick_move_stack(&mut self, env: &Env, index: usize, stack: ItemStack) -> Option<ItemStack> {
+        quick_move::quick_move_stack(self, env, index, stack, false)
+    }
 }
 
 /// `MerchantMenu` and `MerchantContainer` over the menu's `merchant` session.
