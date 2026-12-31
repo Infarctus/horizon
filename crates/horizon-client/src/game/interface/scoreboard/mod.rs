@@ -118,6 +118,10 @@ pub(super) struct ScoreState {
 mod client_snapshot;
 
 impl ScoreState {
+    pub(in crate::game) fn clear_sidebar_cache(&self) {
+        self.sidebar_cache.take();
+    }
+
     pub(in crate::game) fn entity_holder_uuids(&mut self) -> &HashSet<[i32; 4]> {
         self.entity_holders.uuids(&self.board)
     }
@@ -223,6 +227,7 @@ impl Game<'_> {
         if let Some(root) = save::read_saved_dat(&self.scoreboard_path())
             && let Some(data) = root.get("data")
         {
+            self.score.clear_sidebar_cache();
             self.score.board = Scoreboard::unpack(data);
         }
         self.score.storage =
@@ -1095,11 +1100,19 @@ impl Game<'_> {
 
     /// `Hud.extractScoreboardSidebar` / `displayScoreboardSidebar`.
     pub(super) fn draw_scoreboard(&self, batch: &mut HudBatch) {
+        if let Some(draws) = self.scoreboard_draws(batch) {
+            hud_layout::paint(batch, &self.gui.atlas, &draws);
+        }
+    }
+
+    fn scoreboard_draws(&self, batch: &HudBatch) -> Option<std::sync::Arc<[hud_layout::GuiDraw]>> {
         let board = &self.score.board;
         let Some(objective) = self.sidebar_objective() else {
-            return;
+            self.score.clear_sidebar_cache();
+            return None;
         };
         let draws = if mod_api::__private::listened(mod_api::HookId::DrawnText) {
+            self.score.clear_sidebar_cache();
             // Listeners must observe per-frame text: build uncached, as before.
             let mut contents = hud_overlays::sidebar_contents(board, objective);
             use mod_api::DrawnTextKind as Kind;
@@ -1129,7 +1142,7 @@ impl Game<'_> {
                 horizon_client::lang::generation(),
             )
         };
-        hud_layout::paint(batch, &self.gui.atlas, &draws);
+        Some(draws)
     }
 }
 

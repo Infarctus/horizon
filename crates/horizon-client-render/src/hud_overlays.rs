@@ -773,7 +773,7 @@ pub fn sidebar_contents(
     board: &crate::scoreboard::Scoreboard,
     objective: &crate::scoreboard::Objective,
 ) -> (Text, Vec<SidebarLine>) {
-    sidebar_contents_from_entries(board, objective, sidebar_entries(board, &objective.name))
+    sidebar_contents_from_entries(board, objective, &sidebar_entries(board, &objective.name))
 }
 
 /// [`sidebar_contents`] with the top-15 entries already selected, so a caller
@@ -781,15 +781,15 @@ pub fn sidebar_contents(
 fn sidebar_contents_from_entries(
     board: &crate::scoreboard::Scoreboard,
     objective: &crate::scoreboard::Objective,
-    entries: Vec<(&str, &crate::scoreboard::Score)>,
+    entries: &[(&str, &crate::scoreboard::Score)],
 ) -> (Text, Vec<SidebarLine>) {
     use crate::scoreboard::NumberFormat;
     let format = objective.format_or_default(NumberFormat::sidebar_default());
     // Font draws each literal through StringDecomposer.iterateFormatted:
     // legacy `§` codes style what follows and are not drawn.
     let lines = entries
-        .into_iter()
-        .map(|(owner, score)| {
+        .iter()
+        .map(|&(owner, score)| {
             let owner_name = match &score.display {
                 Some(display) => crate::scoreboard::comp_text(display),
                 None => Text::untrusted(owner.to_owned()),
@@ -894,8 +894,7 @@ pub fn sidebar_draws(
 /// listeners keep observing per-frame text.
 #[derive(Default)]
 pub struct SidebarCache {
-    key: Option<SidebarKey>,
-    draws: Arc<[GuiDraw]>,
+    entry: Option<(SidebarKey, Arc<[GuiDraw]>)>,
 }
 
 /// Everything [`sidebar_contents`] and [`sidebar_draws`] read, owned so the
@@ -937,56 +936,55 @@ impl SidebarCache {
         let font_epoch = font.epoch();
         let surface = (w, h, background, header);
         let entries = sidebar_entries(board, &objective.name);
-        // Components that resolve through state outside the key — key
-        // bindings, player profiles, atlas sprites — must be rebuilt every
-        // call: serving them cached would show stale text (and widths) after
-        // a rebind or resource change. The cache is left untouched, so it
-        // resumes once such components are gone.
-        if has_live_state(&objective.display_name)
-            || number_format_has_live_state(&objective.number_format)
-            || entries.iter().any(|(owner, score)| {
-                score.display.as_ref().is_some_and(has_live_state)
-                    || number_format_has_live_state(&score.number_format)
-                    || board.players_team(owner).is_some_and(|team| {
-                        has_live_state(&team.prefix) || has_live_state(&team.suffix)
-                    })
+        // A hit already passed both size checks and excludes live components.
+        if let Some((key, draws)) = &self.entry
+            && key.objective == objective.name
+            && key.display_name == objective.display_name
+            && key.number_format == objective.number_format
+            && key.lang_generation == lang_generation
+            && key.font_epoch == font_epoch
+            && key.surface == surface
+            && key.rows.len() == entries.len()
+            && key.teams.len() == entries.len()
+            && key.rows.iter().zip(&entries).all(
+                |((owner, score), (current_owner, current_score))| {
+                    owner.as_str() == *current_owner && score == *current_score
+                },
+            )
+            && key.teams.iter().zip(&entries).all(|(kept, (owner, _))| {
+                match (kept, board.players_team(owner)) {
+                    (None, None) => true,
+                    (Some((prefix, suffix, color)), Some(team)) => {
+                        *prefix == team.prefix && *suffix == team.suffix && *color == team.color
+                    }
+                    _ => false,
+                }
             })
         {
-            return sidebar_draws(
-                w,
-                h,
-                sidebar_contents_from_entries(board, objective, entries),
-                font,
-                background,
-                header,
-            )
-            .into();
+            return Arc::clone(draws);
         }
-        let valid = self.key.as_ref().is_some_and(|key| {
-            key.objective == objective.name
-                && key.display_name == objective.display_name
-                && key.number_format == objective.number_format
-                && key.lang_generation == lang_generation
-                && key.font_epoch == font_epoch
-                && key.surface == surface
-                && key.rows.len() == entries.len()
-                && key.teams.len() == entries.len()
-                && key.rows.iter().zip(&entries).all(
-                    |((owner, score), (current_owner, current_score))| {
-                        owner.as_str() == *current_owner && score == *current_score
-                    },
-                )
-                && key.teams.iter().zip(&entries).all(|(kept, (owner, _))| {
-                    match (kept, board.players_team(owner)) {
-                        (None, None) => true,
-                        (Some((prefix, suffix, color)), Some(team)) => {
-                            *prefix == team.prefix && *suffix == team.suffix && *color == team.color
-                        }
-                        _ => false,
-                    }
-                })
-        });
-        if !valid {
+
+        self.entry = None;
+        let draws: Arc<[GuiDraw]> = sidebar_draws(
+            w,
+            h,
+            sidebar_contents_from_entries(board, objective, &entries),
+            font,
+            background,
+            header,
+        )
+        .into();
+        // Bound both sides independently: a small component can expand into
+        // many styled spans. Oversized sidebars still draw in full this frame.
+        let mut drawn_left = 64 * 1024;
+        if sidebar_inputs_fit(board, objective, &entries)
+            && draws.iter().all(|draw| match draw {
+                GuiDraw::Text { text, .. } => {
+                    crate::scoreboard::cache_size::drawn_fits(text, &mut drawn_left)
+                }
+                _ => true,
+            })
+        {
             let key = SidebarKey {
                 objective: objective.name.clone(),
                 display_name: objective.display_name.clone(),
@@ -1007,19 +1005,53 @@ impl SidebarCache {
                 font_epoch,
                 surface,
             };
-            self.draws = sidebar_draws(
-                w,
-                h,
-                sidebar_contents_from_entries(board, objective, entries),
-                font,
-                background,
-                header,
-            )
-            .into();
-            self.key = Some(key);
+            self.entry = Some((key, Arc::clone(&draws)));
         }
-        Arc::clone(&self.draws)
+        draws
     }
+}
+
+/// Charge the whole key before cloning any of it. A team shared by all
+/// fifteen rows costs fifteen copies of its affixes.
+fn sidebar_inputs_fit(
+    board: &crate::scoreboard::Scoreboard,
+    objective: &crate::scoreboard::Objective,
+    entries: &[(&str, &crate::scoreboard::Score)],
+) -> bool {
+    use crate::scoreboard::{NumberFormat, cache_size::fits};
+
+    fn component(c: &crate::scoreboard::Comp, left: &mut usize) -> bool {
+        fits(c, left) && !has_live_state(c)
+    }
+
+    fn format_fits(format: &Option<NumberFormat>, left: &mut usize) -> bool {
+        match format {
+            Some(NumberFormat::Fixed(c) | NumberFormat::Styled(c)) => component(c, left),
+            _ => true,
+        }
+    }
+
+    let Some(mut left) = (16 * 1024usize).checked_sub(objective.name.len()) else {
+        return false;
+    };
+    component(&objective.display_name, &mut left)
+        && format_fits(&objective.number_format, &mut left)
+        && entries.iter().all(|(owner, score)| {
+            let team = board.players_team(owner);
+            let color = team.and_then(|t| t.color.as_ref()).map_or(0, String::len);
+            let Some(rest) = left.checked_sub(owner.len() + color) else {
+                return false;
+            };
+            left = rest;
+            score
+                .display
+                .as_ref()
+                .is_none_or(|c| component(c, &mut left))
+                && format_fits(&score.number_format, &mut left)
+                && team.is_none_or(|t| {
+                    component(&t.prefix, &mut left) && component(&t.suffix, &mut left)
+                })
+        })
 }
 
 /// True when a component tree resolves through state outside the cache key:
@@ -1039,14 +1071,6 @@ fn has_live_state(c: &crate::scoreboard::Comp) -> bool {
                 || crate::component::inline_object_fields(o).is_some()
                 || o.values().any(has_live_state)
         }
-        _ => false,
-    }
-}
-
-fn number_format_has_live_state(format: &Option<crate::scoreboard::NumberFormat>) -> bool {
-    match format {
-        Some(crate::scoreboard::NumberFormat::Fixed(c))
-        | Some(crate::scoreboard::NumberFormat::Styled(c)) => has_live_state(c),
         _ => false,
     }
 }
@@ -2146,6 +2170,44 @@ mod sidebar_cache_tests {
         let second = draws(&mut cache, &board, &font, 1);
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(&first[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn repeated_team_prefix_bypasses_cache_and_releases_previous_draws() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let previous = Arc::downgrade(&draws(&mut cache, &board, &font, 1));
+        assert!(previous.upgrade().is_some());
+        for i in 1..15 {
+            let name = format!("Player{i}");
+            board.score_mut(&name, "sidebar").value = i;
+            board.add_to_team(&name, "red");
+        }
+        board.team_mut("red").unwrap().prefix = serde_json::json!("x".repeat(1500));
+        let result = draws(&mut cache, &board, &font, 1);
+        assert!(previous.upgrade().is_none());
+        assert_eq!(&result[..], &uncached(&board, &font)[..]);
+        let weak = Arc::downgrade(&result);
+        drop(result);
+        assert!(weak.upgrade().is_none());
+        board.team_mut("red").unwrap().prefix = serde_json::json!("ok");
+        let small = draws(&mut cache, &board, &font, 1);
+        assert!(Arc::ptr_eq(&small, &draws(&mut cache, &board, &font, 1)));
+    }
+
+    #[test]
+    fn compact_input_with_many_styled_spans_is_drawn_but_not_retained() {
+        let mut board = board();
+        board.objective_mut("sidebar").unwrap().display_name =
+            serde_json::json!("§aA§bB".repeat(512));
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let result = draws(&mut cache, &board, &font, 1);
+        assert_eq!(&result[..], &uncached(&board, &font)[..]);
+        let weak = Arc::downgrade(&result);
+        drop(result);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
